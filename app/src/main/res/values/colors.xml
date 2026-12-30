@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary_blue">#1565C0</color>
+    <color name="primary_blue_dark">#0D47A1</color>
+    <color name="primary_blue_light">#E3F2FD</color>
+    <color name="bg_screen">#F3F6FB</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="stroke_card">#DCE3EE</color>
+    <color name="text_primary">#111827</color>
+    <color name="text_secondary">#4B5563</color>
+    <color name="status_ok_text">#166534</color>
+    <color name="status_ok_bg">#DCFCE7</color>
+    <color name="status_warn_text">#9A3412</color>
+    <color name="status_warn_bg">#FFEDD5</color>
+    <color name="status_info_text">#1E40AF</color>
+    <color name="status_info_bg">#DBEAFE</color>
+    <color name="btn_danger">#DC2626</color>
+    <color name="btn_secondary_bg">#E5ECF6</color>
+    <color name="btn_secondary_text">#1E3A8A</color>
+    <color name="floating_bar_bg">#CC1E2430</color>
+    <color name="white">#FFFFFF</color>
+</resources>

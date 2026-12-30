@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tự Dịch Truyện</string>
+    <string name="subtitle">Bản Lite • Offline cho Samsung Galaxy A13</string>
+
+    <string name="section_prepare">1. Chuẩn bị lần đầu</string>
+    <string name="btn_download_dict">Tải từ điển Offline (~30MB)</string>
+    <string name="btn_downloading_dict">Đang tải từ điển…</string>
+    <string name="btn_dict_ready">Từ điển Offline đã sẵn sàng</string>
+    <string name="status_dict_ready">Từ điển Offline (Anh → Việt): Đã sẵn sàng</string>
+    <string name="status_dict_missing">Từ điển Offline (Anh → Việt): Chưa tải</string>
+    <string name="status_dict_checking">Từ điển Offline (Anh → Việt): Đang kiểm tra…</string>
+
+    <string name="btn_grant_overlay">Cấp quyền hiển thị đè</string>
+    <string name="status_overlay_ok">Quyền hiển thị đè: Đã cấp</string>
+    <string name="status_overlay_missing">Quyền hiển thị đè: Chưa cấp</string>
+
+    <string name="btn_grant_notif">Cấp quyền thông báo</string>
+    <string name="status_notif_ok">Quyền thông báo: Đã cấp</string>
+    <string name="status_notif_missing">Quyền thông báo: Chưa cấp (Android 13/14)</string>
+
+    <string name="btn_battery_settings">Mở cài đặt pin (chọn Không hạn chế)</string>
+    <string name="battery_hint">Trong Thông tin ứng dụng, chọn Pin → Không hạn chế để không bị One UI tự tắt khi đọc truyện dài.</string>
+
+    <string name="section_settings">2. Tối ưu cho Galaxy A13</string>
+    <string name="label_debounce">Thời gian đứng yên trước khi quét</string>
+    <string name="debounce_050">0.5s</string>
+    <string name="debounce_075">0.75s (A13)</string>
+    <string name="debounce_100">1.0s</string>
+    <string name="debounce_125">1.25s</string>
+
+    <string name="label_resolution">Độ nét ảnh quét (ảnh hưởng RAM)</string>
+    <string name="res_720">Nhẹ 720px</string>
+    <string name="res_900">Rõ 900px</string>
+
+    <string name="cb_ignore_bars">Bỏ qua thanh giờ trên cùng &amp; thanh nút dưới cùng</string>
+
+    <string name="btn_start">Bắt đầu tự quét dịch</string>
+    <string name="btn_stop">Dừng tự quét dịch</string>
+    <string name="service_running_note">Đang chạy ngầm — mở truyện lên để đọc nhé.</string>
+
+    <string name="tip_box_title">Mẹo đọc ổn định</string>
+    <string name="tip_box_body">• Khi Android 14 hỏi chia sẻ màn hình, chọn &quot;Một ứng dụng&quot; → chọn Brave để nhẹ máy và riêng tư.\n• Khóa xoay dọc màn hình để ô chữ tiếng Việt khớp sát bong bóng thoại.\n• Đổi sang Rõ 900px nếu chữ thoại tiếng Anh nhỏ, sau đó tắt/bật lại dịch vụ.</string>
+
+    <string name="notif_channel_name">Dịch truyện màn hình</string>
+    <string name="notif_channel_desc">Thông báo duy trì dịch vụ quét và dịch truyện offline.</string>
+    <string name="notif_title">Tự Dịch Truyện đang chạy</string>
+    <string name="notif_text_active">Sẵn sàng quét offline • Chạm để mở ứng dụng</string>
+    <string name="notif_text_paused">Đang tạm dừng quét • Bấm ▶ trên thanh nổi để tiếp tục</string>
+    <string name="notif_action_stop">Tắt</string>
+</resources>
