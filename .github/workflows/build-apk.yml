@@ -25,10 +25,13 @@ jobs:
 
       - name: Install Android 34 SDK and Build-Tools
         run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           set +o pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           set -o pipefail
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
