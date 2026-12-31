@@ -21,51 +21,56 @@ data class TranslatedOverlayBox(
 )
 
 /**
- * Lớp hiển thị ô chữ tiếng Việt gọn trên các bong bóng thoại.
- * Tự nới khung ngang nhẹ để chữ tiếng Việt ít bị tràn và tự co cỡ chữ cho vừa khung.
+ * Lớp hiển thị ô chữ tiếng Việt nền trắng đặc 100% che kín chữ tiếng Anh bên dưới.
+ * Tự nới khung ngang/dọc, tự co cỡ chữ và xuất đúng danh sách khung thực tế đã vẽ.
  */
 class TranslationOverlayView(context: Context) : View(context) {
 
+    private data class RenderBox(
+        val rect: Rect,
+        val layout: StaticLayout,
+        val textSizePx: Float
+    )
+
     private val boxes = mutableListOf<TranslatedOverlayBox>()
+    private val renderBoxes = mutableListOf<RenderBox>()
     private val drawnRects = mutableListOf<Rect>()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(246, 255, 255, 255)
+        color = Color.argb(255, 255, 255, 255)
         style = Paint.Style.FILL
     }
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(48, 17, 24, 39)
+        color = Color.argb(125, 30, 41, 59)
         style = Paint.Style.STROKE
-        strokeWidth = dpToPx(1f)
+        strokeWidth = dpToPx(1.2f)
     }
 
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(17, 24, 39)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        color = Color.rgb(15, 23, 42)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
     private val tempRectF = RectF()
-    private val cornerRadius = dpToPx(8f)
-    private val paddingH = dpToPx(6f)
-    private val paddingV = dpToPx(4f)
+    private val cornerRadius = dpToPx(5f)
+    private val paddingH = dpToPx(7f)
+    private val paddingV = dpToPx(5f)
     private val minTextPx = spToPx(9.5f)
-    private val maxTextPx = spToPx(18f)
+    private val maxTextPx = spToPx(17.5f)
     private val edgeMarginPx = dpToPx(4f).toInt()
 
     fun setBoxes(newBoxes: List<TranslatedOverlayBox>) {
         boxes.clear()
         boxes.addAll(newBoxes)
-        drawnRects.clear()
-        for (item in newBoxes) {
-            drawnRects.add(computeExpandedRect(item.rect, width, height))
-        }
+        rebuildRenderBoxes()
         invalidate()
     }
 
     fun clearBoxes() {
-        if (boxes.isNotEmpty() || drawnRects.isNotEmpty()) {
+        if (boxes.isNotEmpty() || renderBoxes.isNotEmpty() || drawnRects.isNotEmpty()) {
             boxes.clear()
+            renderBoxes.clear()
             drawnRects.clear()
             invalidate()
         }
@@ -73,21 +78,63 @@ class TranslationOverlayView(context: Context) : View(context) {
 
     fun getDrawnRectsSnapshot(): List<Rect> = drawnRects.map { Rect(it) }
 
-    private fun computeExpandedRect(orig: Rect, viewW: Int, viewH: Int): Rect {
-        val maxW = if (viewW > 0) viewW else orig.right + 16
-        val maxH = if (viewH > 0) viewH else orig.bottom + 16
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (boxes.isNotEmpty() && (w != oldw || h != oldh)) {
+            rebuildRenderBoxes()
+        }
+    }
 
-        // Tự nới khung ngang nhẹ (~14% mỗi bên, giới hạn 18dp) để câu tiếng Việt ít bị tràn
+    private fun rebuildRenderBoxes() {
+        renderBoxes.clear()
+        drawnRects.clear()
+        if (boxes.isEmpty()) return
+
+        val viewW = if (width > 0) width else resources.displayMetrics.widthPixels
+        val viewH = if (height > 0) height else resources.displayMetrics.heightPixels
+
+        for (box in boxes) {
+            if (box.translatedText.isBlank()) continue
+
+            val expanded = computeExpandedRect(box.rect, viewW, viewH)
+            val availW = (expanded.width() - paddingH * 2f).toInt().coerceAtLeast(24)
+            val availH = (expanded.height() - paddingV * 2f).toInt().coerceAtLeast(18)
+
+            val (fittedLayout, chosenSize) = buildFittedLayout(box.translatedText, availW, availH)
+
+            val neededH = fittedLayout.height + paddingV * 2f
+            val finalRect = if (neededH > expanded.height()) {
+                val extra = ((neededH - expanded.height()) / 2f).toInt() + dpToPx(3f).toInt()
+                Rect(
+                    expanded.left,
+                    (expanded.top - extra).coerceAtLeast(edgeMarginPx),
+                    expanded.right,
+                    (expanded.bottom + extra).coerceAtMost(max(edgeMarginPx + 20, viewH - edgeMarginPx))
+                )
+            } else {
+                expanded
+            }
+
+            renderBoxes.add(RenderBox(finalRect, fittedLayout, chosenSize))
+            drawnRects.add(Rect(finalRect))
+        }
+    }
+
+    private fun computeExpandedRect(orig: Rect, viewW: Int, viewH: Int): Rect {
+        val maxW = max(edgeMarginPx + 24, viewW - edgeMarginPx)
+        val maxH = max(edgeMarginPx + 20, viewH - edgeMarginPx)
+
+        // Nới khung ngang/dọc để che kín viền chữ tiếng Anh gốc
         val expandX = min(
-            dpToPx(18f).toInt(),
-            (orig.width() * 0.14f).toInt().coerceAtLeast(dpToPx(6f).toInt())
+            dpToPx(20f).toInt(),
+            (orig.width() * 0.16f).toInt().coerceAtLeast(dpToPx(8f).toInt())
         )
-        val expandY = dpToPx(4f).toInt()
+        val expandY = dpToPx(7f).toInt()
 
         val left = (orig.left - expandX).coerceAtLeast(edgeMarginPx)
-        val right = (orig.right + expandX).coerceAtMost(max(edgeMarginPx + 24, maxW - edgeMarginPx))
+        val right = (orig.right + expandX).coerceAtMost(maxW).coerceAtLeast(left + 24)
         val top = (orig.top - expandY).coerceAtLeast(edgeMarginPx)
-        val bottom = (orig.bottom + expandY).coerceAtMost(max(edgeMarginPx + 20, maxH - edgeMarginPx))
+        val bottom = (orig.bottom + expandY).coerceAtMost(maxH).coerceAtLeast(top + 20)
 
         return Rect(left, top, right, bottom)
     }
@@ -95,42 +142,28 @@ class TranslationOverlayView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (boxes.isEmpty()) return
+        if (renderBoxes.isEmpty()) {
+            rebuildRenderBoxes()
+        }
 
-        for (box in boxes) {
-            val expanded = computeExpandedRect(box.rect, width, height)
-            val availW = (expanded.width() - paddingH * 2f).toInt().coerceAtLeast(24)
-            val availH = (expanded.height() - paddingV * 2f).toInt().coerceAtLeast(18)
-
-            val fittedLayout = buildFittedLayout(box.translatedText, availW, availH)
-
-            val neededH = fittedLayout.height + paddingV * 2f
-            val finalRect = if (neededH > expanded.height()) {
-                val extra = ((neededH - expanded.height()) / 2f).toInt() + dpToPx(2f).toInt()
-                Rect(
-                    expanded.left,
-                    (expanded.top - extra).coerceAtLeast(edgeMarginPx),
-                    expanded.right,
-                    (expanded.bottom + extra).coerceAtMost(max(edgeMarginPx + 20, height - edgeMarginPx))
-                )
-            } else {
-                expanded
-            }
-
-            tempRectF.set(finalRect)
+        for (item in renderBoxes) {
+            tempRectF.set(item.rect)
             canvas.drawRoundRect(tempRectF, cornerRadius, cornerRadius, bgPaint)
             canvas.drawRoundRect(tempRectF, cornerRadius, cornerRadius, borderPaint)
 
-            val drawX = finalRect.left + paddingH
-            val drawY = finalRect.top + (finalRect.height() - fittedLayout.height) / 2f
+            textPaint.textSize = item.textSizePx
+            val drawX = item.rect.left + paddingH
+            val drawY = item.rect.top + (item.rect.height() - item.layout.height) / 2f
 
             canvas.save()
-            canvas.translate(drawX, drawY.coerceAtLeast(finalRect.top + paddingV))
-            fittedLayout.draw(canvas)
+            canvas.clipRect(item.rect)
+            canvas.translate(drawX, drawY.coerceAtLeast(item.rect.top + paddingV))
+            item.layout.draw(canvas)
             canvas.restore()
         }
     }
 
-    private fun buildFittedLayout(text: String, maxWidth: Int, maxHeight: Int): StaticLayout {
+    private fun buildFittedLayout(text: String, maxWidth: Int, maxHeight: Int): Pair<StaticLayout, Float> {
         var low = minTextPx
         var high = maxTextPx
         var bestSize = minTextPx
@@ -145,14 +178,14 @@ class TranslationOverlayView(context: Context) : View(context) {
                 high = mid
             }
         }
-        return makeLayout(text, maxWidth, bestSize)
+        return Pair(makeLayout(text, maxWidth, bestSize), bestSize)
     }
 
     private fun makeLayout(text: String, width: Int, textSizePx: Float): StaticLayout {
         textPaint.textSize = textSizePx
         return StaticLayout.Builder.obtain(text, 0, text.length, textPaint, width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setLineSpacing(0f, 1.05f)
+            .setLineSpacing(0f, 1.08f)
             .setIncludePad(false)
             .build()
     }
