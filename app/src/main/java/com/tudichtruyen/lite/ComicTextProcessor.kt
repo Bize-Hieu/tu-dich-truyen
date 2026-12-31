@@ -14,7 +14,7 @@ data class MergedBubble(
 
 /**
  * Xử lý văn bản OCR cho bong bóng thoại truyện tranh:
- * - Lọc bỏ vùng thanh trạng thái / thanh điều hướng / thanh nút nổi.
+ * - Lọc bỏ vùng thanh trạng thái / thanh điều hướng / thanh nút nổi / số trang.
  * - Gộp dòng & gộp các khối nằm sát trong cùng một bong bóng thoại (có giới hạn chống dính chùm).
  * - Hạ chữ IN HOA về câu tự nhiên để ML Kit dịch tiếng Việt mượt hơn.
  * - Chống tự đọc lại chữ tiếng Việt đã vẽ (kiểm tra dấu & vùng cũ).
@@ -27,6 +27,10 @@ object ComicTextProcessor {
     private val STANDALONE_PIPE_REGEX = Regex("(^|\\s)\\|(\\s|$)")
     private val WORD_PIPE_REGEX = Regex("([A-Za-z])\\|([A-Za-z])")
     private val URL_REGEX = Regex("^(https?://|www\\.).+", RegexOption.IGNORE_CASE)
+    private val PAGINATION_REGEX = Regex(
+        "^[^A-Za-z]*(?:(?:page|pg\\.?|trang|ch\\.?|chap(?:ter)?)\\s*)?\\d+\\s*(?:of|/|out\\s+of|trên)\\s*\\d+[^A-Za-z]*$",
+        RegexOption.IGNORE_CASE
+    )
     private val VIETNAMESE_DIACRITIC_REGEX = Regex(
         "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]"
     )
@@ -83,10 +87,11 @@ object ComicTextProcessor {
                 if (centerY < topBarPx || centerY > screenHeight - bottomBarPx) continue
             }
 
+            // Chỉ bỏ qua khi ô thoại bị thanh nút nổi che phần lớn (>75%), tránh mất thoại mép phải
             if (controlBarRect != null && Rect.intersects(screenRect, controlBarRect)) {
                 val overlap = intersectionArea(screenRect, controlBarRect)
                 val area = max(1, screenRect.width() * screenRect.height())
-                if (overlap.toFloat() / area > 0.35f) continue
+                if (overlap.toFloat() / area > 0.75f) continue
             }
 
             if (isHeavilyOverlappingAny(screenRect, excludeRects, 0.55f)) {
@@ -242,6 +247,7 @@ object ComicTextProcessor {
         val trimmed = text.trim()
         if (trimmed.length < 2) return false
         if (URL_REGEX.matches(trimmed)) return false
+        if (PAGINATION_REGEX.matches(trimmed)) return false
 
         val viMatches = VIETNAMESE_DIACRITIC_REGEX.findAll(trimmed).count()
         if (viMatches >= 2) return false
@@ -250,7 +256,7 @@ object ComicTextProcessor {
         if (latinCount < 2) return false
 
         val digitCount = trimmed.count { it.isDigit() }
-        if (digitCount > latinCount * 2) return false
+        if (digitCount > latinCount) return false
 
         return true
     }
