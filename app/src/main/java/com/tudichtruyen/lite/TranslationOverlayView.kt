@@ -37,18 +37,22 @@ class TranslationOverlayView(context: Context) : View(context) {
     private val drawnRects = mutableListOf<Rect>()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(255, 255, 255, 255)
+        color = Color.WHITE
+        alpha = 255
+        isDither = false
+        xfermode = null
         style = Paint.Style.FILL
     }
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(125, 30, 41, 59)
+        color = Color.argb(160, 30, 41, 59)
         style = Paint.Style.STROKE
         strokeWidth = dpToPx(1.2f)
     }
 
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(15, 23, 42)
+        color = Color.BLACK
+        alpha = 255
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
@@ -59,6 +63,10 @@ class TranslationOverlayView(context: Context) : View(context) {
     private val minTextPx = spToPx(9.5f)
     private val maxTextPx = spToPx(17.5f)
     private val edgeMarginPx = dpToPx(4f).toInt()
+
+    init {
+        alpha = 1.0f
+    }
 
     fun setBoxes(newBoxes: List<TranslatedOverlayBox>) {
         boxes.clear()
