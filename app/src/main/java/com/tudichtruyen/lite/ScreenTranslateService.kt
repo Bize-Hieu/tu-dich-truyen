@@ -65,6 +65,10 @@ class ScreenTranslateService : Service() {
         private const val SAMPLE_COLS = 20
         private const val SAMPLE_ROWS = 36
         private const val SCROLL_DIFF_THRESHOLD = 9.0f
+        private const val SCROLL_DIFF_THRESHOLD_WITH_OVERLAY = 13.5f
+        private const val SCROLL_CONFIRM_FRAMES = 2
+        private const val POST_OVERLAY_GRACE_MS = 700L
+        private const val MIN_UNMASKED_SAMPLES = 50
 
         @Volatile
         var isRunning: Boolean = false
@@ -113,6 +117,16 @@ class ScreenTranslateService : Service() {
     private var lastFrameChangeMs = 0L
     private var previousFingerprint: IntArray? = null
     private var rowCopyBuffer: ByteArray? = null
+
+    @Volatile
+    private var hasActiveOverlay = false
+    @Volatile
+    private var needPostOverlayBaseline = false
+    @Volatile
+    private var overlayGraceUntilMs = 0L
+    @Volatile
+    private var lastDrawnExcludeRects: List<Rect> = emptyList()
+    private var consecutiveScrollHits = 0
 
     private val isProcessingOcr = AtomicBoolean(false)
     private val scanGeneration = AtomicInteger(0)
@@ -166,6 +180,7 @@ class ScreenTranslateService : Service() {
             }
             ACTION_START -> {
                 isDestroyedFlag = false
+                scanGeneration.incrementAndGet()
                 workerHandler?.removeCallbacks(pollRunnable)
                 removeOverlayWindows()
                 releaseProjectionResources()
@@ -211,6 +226,11 @@ class ScreenTranslateService : Service() {
                 isPaused = false
                 isScrolling = false
                 hasScannedCurrentStaticFrame = false
+                hasActiveOverlay = false
+                needPostOverlayBaseline = false
+                overlayGraceUntilMs = 0L
+                lastDrawnExcludeRects = emptyList()
+                consecutiveScrollHits = 0
                 previousFingerprint = null
                 lastFrameChangeMs = System.currentTimeMillis()
                 onStateChangedListener?.invoke(true)
@@ -399,6 +419,7 @@ class ScreenTranslateService : Service() {
                 btnPauseResume?.text = "⏸"
                 previousFingerprint = null
                 hasScannedCurrentStaticFrame = false
+                consecutiveScrollHits = 0
                 lastFrameChangeMs = System.currentTimeMillis()
                 notificationManager.notify(NOTIF_ID, buildNotification(paused = false))
                 triggerCleanRescan()
@@ -451,21 +472,23 @@ class ScreenTranslateService : Service() {
     }
 
     private fun triggerCleanRescan() {
-        scanGeneration.incrementAndGet()
         isScrolling = false
         hasScannedCurrentStaticFrame = false
-        mainHandler.post {
-            overlayView?.clearBoxes()
-        }
+        invalidateCurrentOverlay()
         workerHandler?.postDelayed({
             if (!isDestroyedFlag && !isPaused) {
                 forceCaptureAndOcr()
             }
-        }, 160L)
+        }, 240L)
     }
 
     private fun invalidateCurrentOverlay() {
         scanGeneration.incrementAndGet()
+        hasActiveOverlay = false
+        needPostOverlayBaseline = false
+        overlayGraceUntilMs = 0L
+        lastDrawnExcludeRects = emptyList()
+        consecutiveScrollHits = 0
         mainHandler.post {
             overlayView?.clearBoxes()
         }
@@ -478,27 +501,55 @@ class ScreenTranslateService : Service() {
             image = reader.acquireLatestImage() ?: return
             val now = System.currentTimeMillis()
             val fingerprint = computeFingerprint(image)
-            val prev = previousFingerprint
 
+            // Vừa vẽ xong ô dịch -> chờ ổn định rồi lấy lại ảnh mốc mới (đã có ô dịch), không tự xóa
+            if (needPostOverlayBaseline) {
+                if (now < overlayGraceUntilMs) {
+                    return
+                }
+                previousFingerprint = fingerprint
+                lastFrameChangeMs = now
+                needPostOverlayBaseline = false
+                consecutiveScrollHits = 0
+                return
+            }
+
+            val prev = previousFingerprint
             if (prev == null) {
                 previousFingerprint = fingerprint
                 lastFrameChangeMs = now
                 isScrolling = true
                 hasScannedCurrentStaticFrame = false
+                consecutiveScrollHits = 0
                 return
             }
 
-            val diff = computeMeanDiff(prev, fingerprint)
-            if (diff > SCROLL_DIFF_THRESHOLD) {
+            val activeRects = if (hasActiveOverlay) lastDrawnExcludeRects else emptyList()
+            val diff = computeSampleDiff(prev, fingerprint, image.width, image.height, activeRects)
+            val threshold = if (hasActiveOverlay) {
+                SCROLL_DIFF_THRESHOLD_WITH_OVERLAY
+            } else {
+                SCROLL_DIFF_THRESHOLD
+            }
+
+            if (diff > threshold) {
+                consecutiveScrollHits++
+                // Khi đang có ô dịch, phải vượt ngưỡng 2 nhịp liên tiếp mới coi là cuộn thật
+                if (hasActiveOverlay && consecutiveScrollHits < SCROLL_CONFIRM_FRAMES) {
+                    return
+                }
                 previousFingerprint = fingerprint
                 lastFrameChangeMs = now
-                if (!isScrolling) {
+                consecutiveScrollHits = 0
+                if (!isScrolling || hasActiveOverlay) {
                     isScrolling = true
                     hasScannedCurrentStaticFrame = false
                     invalidateCurrentOverlay()
                 }
                 return
             }
+
+            consecutiveScrollHits = 0
 
             if (!hasScannedCurrentStaticFrame && (now - lastFrameChangeMs) >= debounceMs) {
                 if (isProcessingOcr.compareAndSet(false, true)) {
@@ -539,6 +590,7 @@ class ScreenTranslateService : Service() {
             previousFingerprint = computeFingerprint(image)
             lastFrameChangeMs = System.currentTimeMillis()
             hasScannedCurrentStaticFrame = true
+            consecutiveScrollHits = 0
 
             val bitmap = copyImageToBitmapSafely(image)
             if (bitmap != null) {
@@ -589,13 +641,66 @@ class ScreenTranslateService : Service() {
         return result
     }
 
-    private fun computeMeanDiff(a: IntArray, b: IntArray): Float {
-        if (a.size != b.size || a.isEmpty()) return 255f
-        var sum = 0
-        for (i in a.indices) {
-            sum += abs(a[i] - b[i])
+    /**
+     * Tính độ lệch trung bình và BỎ QUA mọi điểm mẫu nằm bên trong các ô dịch đã vẽ
+     * (kèm lề 16dp) để chính lớp ô dịch không thể tự kích hoạt xóa giả.
+     */
+    private fun computeSampleDiff(
+        prev: IntArray,
+        curr: IntArray,
+        imgW: Int,
+        imgH: Int,
+        excludeRects: List<Rect>
+    ): Float {
+        if (prev.size != curr.size || prev.isEmpty()) return 255f
+
+        val useMask = excludeRects.isNotEmpty()
+        val padPx = if (useMask) dpToPx(16f).toInt() else 0
+        val startY = if (ignoreBars) (imgH * 0.08f).toInt() else 0
+        val endY = if (ignoreBars) (imgH * 0.90f).toInt() else imgH - 1
+        val endX = (imgW * 0.85f).toInt()
+        val scaleX = screenWidth.toFloat() / max(1, imgW).toFloat()
+        val scaleY = screenHeight.toFloat() / max(1, imgH).toFloat()
+
+        var maskedSum = 0
+        var maskedCount = 0
+        var fullSum = 0
+        var idx = 0
+
+        for (ry in 0 until SAMPLE_ROWS) {
+            val y = (startY + (endY - startY) * ry / max(1, SAMPLE_ROWS - 1)).coerceIn(0, imgH - 1)
+            val sy = (y * scaleY).toInt()
+            for (rx in 0 until SAMPLE_COLS) {
+                val x = (endX * rx / max(1, SAMPLE_COLS - 1)).coerceIn(0, imgW - 1)
+                val sx = (x * scaleX).toInt()
+                val d = abs(prev[idx] - curr[idx])
+                fullSum += d
+                if (!useMask || !isPointInAnyRect(sx, sy, excludeRects, padPx)) {
+                    maskedSum += d
+                    maskedCount++
+                }
+                idx++
+            }
         }
-        return sum.toFloat() / a.size.toFloat()
+
+        return if (useMask && maskedCount >= MIN_UNMASKED_SAMPLES) {
+            maskedSum.toFloat() / maskedCount.toFloat()
+        } else {
+            fullSum.toFloat() / prev.size.toFloat()
+        }
+    }
+
+    private fun isPointInAnyRect(x: Int, y: Int, rects: List<Rect>, padPx: Int): Boolean {
+        for (r in rects) {
+            if (x >= r.left - padPx &&
+                x <= r.right + padPx &&
+                y >= r.top - padPx &&
+                y <= r.bottom + padPx
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     /**
@@ -653,7 +758,7 @@ class ScreenTranslateService : Service() {
         val scaleX = screenWidth.toFloat() / bitmap.width.toFloat()
         val scaleY = screenHeight.toFloat() / bitmap.height.toFloat()
         val barRect = getControlBarRect()
-        val excludeRects = overlayView?.getDrawnRectsSnapshot() ?: emptyList()
+        val excludeRects = if (hasActiveOverlay) lastDrawnExcludeRects else emptyList()
 
         textRecognizer.process(inputImage)
             .addOnSuccessListener { visionText ->
@@ -676,7 +781,7 @@ class ScreenTranslateService : Service() {
 
                 if (bubbles.isEmpty()) {
                     mainHandler.post {
-                        if (generation == scanGeneration.get()) overlayView?.clearBoxes()
+                        if (generation == scanGeneration.get()) invalidateCurrentOverlay()
                     }
                     return@addOnSuccessListener
                 }
@@ -710,9 +815,29 @@ class ScreenTranslateService : Service() {
             if (remaining.decrementAndGet() == 0) {
                 if (isDestroyedFlag || isPaused || generation != scanGeneration.get()) return
                 val valid = results.filterNotNull()
+                if (valid.isEmpty()) {
+                    mainHandler.post {
+                        if (!isDestroyedFlag && !isPaused && generation == scanGeneration.get()) {
+                            invalidateCurrentOverlay()
+                        }
+                    }
+                    return
+                }
+
+                // Khóa phát hiện cuộn trước khi vẽ để tránh vòng lặp tự xóa
+                hasActiveOverlay = true
+                needPostOverlayBaseline = true
+                overlayGraceUntilMs = System.currentTimeMillis() + POST_OVERLAY_GRACE_MS
+                consecutiveScrollHits = 0
+
                 mainHandler.post {
                     if (!isDestroyedFlag && !isPaused && generation == scanGeneration.get()) {
                         overlayView?.setBoxes(valid)
+                        lastDrawnExcludeRects = overlayView?.getDrawnRectsSnapshot() ?: emptyList()
+                        overlayGraceUntilMs = System.currentTimeMillis() + POST_OVERLAY_GRACE_MS
+                        needPostOverlayBaseline = true
+                        consecutiveScrollHits = 0
+                        hasActiveOverlay = true
                     }
                 }
             }
@@ -793,6 +918,9 @@ class ScreenTranslateService : Service() {
         onStateChangedListener?.invoke(false)
 
         scanGeneration.incrementAndGet()
+        hasActiveOverlay = false
+        needPostOverlayBaseline = false
+        lastDrawnExcludeRects = emptyList()
         workerHandler?.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
 
