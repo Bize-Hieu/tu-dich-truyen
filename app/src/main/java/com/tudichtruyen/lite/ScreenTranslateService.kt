@@ -76,7 +76,7 @@ class ScreenTranslateService : Service() {
         private const val TAG_PERF = "TDT_PERF"
 
         // Đổi sang false sau khi test xong nếu không muốn hiện dòng đo thời gian mỗi trang
-        private const val SHOW_PERF_TOAST = true
+        private const val SHOW_PERF_TOAST = false
 
         private const val POLL_INTERVAL_MS = 150L
         private const val SAMPLE_COLS = 20
