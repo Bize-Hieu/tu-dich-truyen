@@ -15,7 +15,7 @@ data class MergedBubble(
 /**
  * Xử lý văn bản OCR cho bong bóng thoại truyện tranh:
  * - Lọc bỏ vùng thanh trạng thái / thanh điều hướng / thanh nút nổi.
- * - Gộp dòng & gộp các khối nằm sát trong cùng một bong bóng thoại.
+ * - Gộp dòng & gộp các khối nằm sát trong cùng một bong bóng thoại (có giới hạn chống dính chùm).
  * - Hạ chữ IN HOA về câu tự nhiên để ML Kit dịch tiếng Việt mượt hơn.
  * - Chống tự đọc lại chữ tiếng Việt đã vẽ (kiểm tra dấu & vùng cũ).
  */
@@ -115,7 +115,7 @@ object ComicTextProcessor {
             var didMerge = false
             for (i in merged.indices) {
                 val existing = merged[i]
-                if (shouldMerge(existing, candidate)) {
+                if (shouldMerge(existing, candidate, screenHeight)) {
                     val unionRect = Rect(existing.rect).apply { union(candidate.rect) }
                     val combinedText = cleanSpaces("${existing.text} ${candidate.text}")
                     val combinedAvgH = (existing.avgLineHeight + candidate.avgLineHeight) * 0.5f
@@ -158,13 +158,19 @@ object ComicTextProcessor {
         return cleanSpaces(sb.toString())
     }
 
-    private fun shouldMerge(a: RawBlock, b: RawBlock): Boolean {
+    private fun shouldMerge(a: RawBlock, b: RawBlock, screenHeight: Int): Boolean {
         val r1 = a.rect
         val r2 = b.rect
 
         val verticalGap = max(0, max(r1.top, r2.top) - min(r1.bottom, r2.bottom))
         val refHeight = max(a.avgLineHeight, b.avgLineHeight).coerceAtLeast(18f)
-        if (verticalGap > refHeight * 0.90f) return false
+        if (verticalGap > refHeight * 0.65f) return false
+
+        val unionHeight = max(r1.bottom, r2.bottom) - min(r1.top, r2.top)
+        if (unionHeight > (screenHeight * 0.48f).toInt()) return false
+        if (unionHeight > (screenHeight * 0.36f).toInt() && verticalGap > refHeight * 0.25f) {
+            return false
+        }
 
         val horizOverlap = min(r1.right, r2.right) - max(r1.left, r2.left)
         val minWidth = min(r1.width(), r2.width()).coerceAtLeast(1)
@@ -173,9 +179,9 @@ object ComicTextProcessor {
 
         val maxWidth = max(r1.width(), r2.width())
         val unionWidth = max(r1.right, r2.right) - min(r1.left, r2.left)
-        if (unionWidth > maxWidth * 1.65f) return false
+        if (unionWidth > maxWidth * 1.50f) return false
 
-        return overlapRatio >= 0.40f || centerDiff <= minWidth * 0.35f
+        return overlapRatio >= 0.45f || centerDiff <= minWidth * 0.30f
     }
 
     fun normalizeComicText(raw: String): String {
